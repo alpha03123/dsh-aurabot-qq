@@ -278,7 +278,11 @@ export function createModules({ ctx, core, getConfig, setConfig, logger, version
       dsh: ctx,
       lib,
       // ---- 往插件里加东西 ----
-      tool: (builder) => { rec.tools.push(builder); return () => remove(rec.tools, builder) },
+      tool: (builder, defaultVisibility = null) => {
+        const entry = { builder, defaultVisibility }
+        rec.tools.push(entry)
+        return () => remove(rec.tools, entry)
+      },
       defineTool,
       context: (fn) => { rec.contexts.push(fn); return () => remove(rec.contexts, fn) },
       rule: (fn) => { rec.rules.push(fn); return () => remove(rec.rules, fn) },
@@ -636,18 +640,53 @@ export function createModules({ ctx, core, getConfig, setConfig, logger, version
   }
 
   // ---------- 汇总给插件其他部分用 ----------
+  function isToolVisible(vis, where, cfg) {
+    const chat = where?.chat || {}
+    const kind = String(chat.kind || '')
+    // 1. 聊天类型门禁：默认仅允许 private / group，显式声明 chats 含 'system' 才放行后台 system 会话
+    const chats = Array.isArray(vis?.chats) && vis.chats.length ? vis.chats : ['private', 'group']
+    if (kind && !chats.includes(kind)) return false
+    // 2. 仅主人私聊门禁：严格判「私聊且 userId === ownerId」，绝不绑定 ownerLevel 档位
+    if (vis?.ownerOnly) {
+      const ownerId = String(cfg?.ownerId || '').trim()
+      if (!ownerId || kind !== 'private' || String(chat.userId || '') !== ownerId) return false
+    }
+    // 3. 可选本机权限档位下限（仅在工具确需 full 档位时声明）
+    if (vis?.minLevel === 'full' && where?.level !== 'full') return false
+    // 4. 动态开关 / 权限断言
+    if (typeof vis?.require === 'function') {
+      try { if (!vis.require(where, cfg)) return false } catch { return false }
+    }
+    return true
+  }
+
   function buildTools(where) {
     const out = []
     const names = new Set()
+    const cfg = getConfig()
     for (const rec of live.values()) {
-      for (const b of rec.tools) {
+      // 扩展模块总开关兜底：声明了 defaults.enabled 且当前设为 false 时，自动隐藏其全部聊天工具
+      if (rec.source === 'user' && rec.def?.defaults && Object.prototype.hasOwnProperty.call(rec.def.defaults, 'enabled')) {
+        const extSettings = { ...(rec.def.defaults || {}), ...(cfg?.ext?.[rec.id] || {}) }
+        if (extSettings.enabled === false) continue
+      }
+      for (const item of rec.tools) {
+        const b = typeof item === 'function' ? item : item?.builder
+        const defaultVis = typeof item === 'function' ? null : (item?.defaultVisibility || null)
         let r
         try { r = typeof b === 'function' ? b(where) : b } catch (error) { note(rec.id, '生成工具', error); continue }
         for (const t of [].concat(r || [])) {
           if (!t || !t.name) continue
+          const vis = (defaultVis || t.visibility) ? { ...(defaultVis || {}), ...(t.visibility || {}) } : null
+          if (!isToolVisible(vis, where, cfg)) continue
           if (names.has(t.name)) { log.debug(`工具 ${t.name} 重名，模块「${rec.id}」的没挂`); continue }
           names.add(t.name)
-          out.push(t)
+          if ('visibility' in t) {
+            const { visibility: _drop, ...clean } = t
+            out.push(clean)
+          } else {
+            out.push(t)
+          }
         }
       }
     }

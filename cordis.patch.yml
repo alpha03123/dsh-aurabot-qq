@@ -1,12 +1,12 @@
 # Aurabot —— DSH bundle patch（插件自带的挂载声明）
 #
 # 1) aurabot：插件本体（宿主半边 src/host.js + 网页半边 client/client.js）
-# 2) 三个 agent preset，只给 Aurabot 自己建的 QQ 会话/子智能体用：
-#    - aurabot-private：主人私聊，完整工具 + 大肥鱼人格
-#    - aurabot-private-long：同上，另挂 jobs + schedule（面板「长任务模式」打开时用，默认关）
-#    - aurabot-social ：群聊 / 其他人私聊，没有任何本地工具（shell / 文件 / 网络），只有插件按会话挂的 QQ 工具
+# 2) 四个 agent preset，只给 Aurabot 自己建的 Discord 会话/子智能体用：
+#    - aurabot-private：主人私聊，完整工具 + 当前人格
+#    - aurabot-private-long：同上，另挂 jobs + schedule（面板「长任务模式」打开时用，默认开）
+#    - aurabot-social ：频道 / 其他人私聊，没有任何本地工具（shell / 文件 / 网络），只有插件按会话挂的聊天工具
 #    - aurabot-subagent：插件内部委派给子智能体（hub.runSubagentTurn）时用——不带人格，只带本机操作工具，
-#      子级拿它自己的任务书干活（手机逛逛等），不继承 QQ 会话的工具组成
+#      子级拿它自己的任务书干活（手机逛逛等），不继承聊天会话的工具组成
 #    人格通过提示词变量 {{aurabot_persona}} 放在系统提示词最前面（由插件注册，面板切换人格即时生效）。
 - insert:
     - id: aurabot
@@ -16,7 +16,7 @@
       config:
         id: aurabot-private
         name: Aurabot · 主人私聊
-        description: 大肥鱼在 QQ 上和主人私聊时用：人格 + 完整工具
+        description: Discord 上和主人私聊时用：人格 + 完整工具
         order: 60
         plugins:
           - id: persona

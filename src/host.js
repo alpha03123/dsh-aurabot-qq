@@ -1398,11 +1398,24 @@ export function apply(ctx) {
   // 模拟测试：不用上 QQ 就能试模块。发出去的消息只截下来给面板看，不真发
   // （模块直接调 api.onebot(...) 的操作不在此列，是真的会执行的）
   const simChat = (b) => {
+    const kind = String(b.kind || 'private')
+    if (kind === 'system') {
+      return { owner: false, userId: '', chat: { chatId: 'system:sim', kind: 'system', title: '模拟后台' } }
+    }
     const owner = b.as !== 'other'
     const userId = owner ? cfg.ownerId : '10001'
-    const group = b.kind === 'group'
+    const group = kind === 'group'
     const groupId = String(b.groupId || cfg.allow.groups[0] || '10002')
     return { owner, userId, chat: group ? { chatId: `group:${groupId}`, kind: 'group', groupId, userId } : { chatId: `private:${userId}`, kind: 'private', userId } }
+  }
+  const simLevel = (b, owner, chat) => {
+    if (chat.kind === 'system') return 'social'
+    if (owner && chat.kind === 'private') {
+      const ov = String(b.ownerLevel || '').trim()
+      if (['full', 'social', 'chat'].includes(ov)) return ov
+      return ['full', 'social', 'chat'].includes(cfg.ownerLevel) ? cfg.ownerLevel : 'full'
+    }
+    return 'social'
   }
   // 没有文字的（语音条、表情、图片）显示发送备注，比如「[语音·edge] 早呀」
   const sentLines = (sent) => sent.map((s) => ({ chatId: s.chatId, note: s.note, text: s.message.some((seg) => seg.type === 'text') ? s.message.map((seg) => (seg.type === 'text' ? seg.data.text : seg.type === 'reply' ? '' : `[${seg.type}]`)).join('') : s.note }))
@@ -1437,13 +1450,51 @@ export function apply(ctx) {
   route('/modules/tools', async (req) => {
     const q = query(req)
     const { owner, chat } = simChat(q)
-    const level = owner && chat.kind === 'private' ? 'full' : 'social'
-    return { ok: true, level, list: mods.buildTools({ chat, level, sessionId: 'sim' }).map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })) }
+    const level = simLevel(q, owner, chat)
+    const list = level === 'chat'
+      ? []
+      : mods.buildTools({ chat, level, sessionId: 'sim' }).map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))
+    return { ok: true, kind: chat.kind, owner, level, list }
+  })
+  // 只读调试预览：按场景返回规则文本 + 上下文 + 当轮 prompt 钩子注入（供确定性验收 A3/A4/A5 使用）
+  route('/debug/prompt-preview', async (req) => {
+    const q = query(req)
+    const { owner, userId, chat } = simChat(q)
+    const level = simLevel(q, owner, chat)
+    const ruleKind = owner && chat.kind === 'private' ? 'private' : 'social'
+    const rules = chat.kind === 'system'
+      ? ''
+      : rewrite('rules', rulesText(ruleKind, cfg, rulesOpts(ruleKind)), ruleKind)
+        + (ruleKind === 'private' && cfg.security && cfg.security.dangerConfirm
+          ? '\n【危险命令】终端命令如果被安全策略拦下（删根目录/格式化/关机/下载后直接执行等），把命令原文和原因如实告诉主人，等主人回复「确认」后再重试；不要换一种写法绕过。'
+          : '')
+    const context = chat.kind === 'system' ? '' : mods.contextFor({ chat, sessionId: 'sim' })
+    const queryText = String(q.text || '你好')
+    const basePrompt = [{ type: 'text', text: queryText }]
+    const prompted = chat.kind === 'system'
+      ? basePrompt
+      : await mods.filter('prompt', basePrompt, {
+          chat, sessionId: 'sim', senderId: userId, queryText, prevText: '', speakers: userId ? [userId] : [],
+        })
+    const promptBlocks = Array.isArray(prompted)
+      ? prompted.filter((b) => b && b.type === 'text' && b.text !== queryText).map((b) => String(b.text || ''))
+      : []
+    return {
+      ok: true,
+      kind: chat.kind,
+      owner,
+      level,
+      ruleKind,
+      rules,
+      context,
+      promptBlocks,
+      background: promptBlocks.join('\n\n'),
+    }
   })
   route('/modules/tool', async (req) => {
     const b = await readBody(req)
     const { owner, userId, chat } = simChat(b)
-    const level = owner && chat.kind === 'private' ? 'full' : 'social'
+    const level = simLevel(b, owner, chat)
     const tool = mods.buildTools({ chat, level, sessionId: 'sim' }).find((t) => t.name === b.name)
     if (!tool) return { ok: false, message: `这个场合没有 ${b.name} 这个工具` }
     hub.simulateTurn('sim', [userId])

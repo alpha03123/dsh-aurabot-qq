@@ -12,8 +12,11 @@ const numOpt = (v, fallback) => (v !== undefined && v !== null && v !== '' && Nu
 export function memoryRuleText(kind, cfg) {
   if (!cfg?.memory?.enabled) return ''
   const activeWiki = cfg.memory.wiki !== false && cfg.memory.wikiMode === 'active'
-  if (kind === 'private' && activeWiki) {
-    return '你的常驻笔记只放核心认知、近期约定和目录概要；聊到常驻页没写的往日具体细节、以前原话，或拿不准有没有约过时，先用 wiki_open 翻回忆页或用 search_chatlog 查原话再答，查不到就直说记不太清或没有这回事，绝不要凭感觉编造，也别顺着不存在的事接茬。'
+  if (activeWiki) {
+    if (kind === 'private') {
+      return '你的常驻笔记只放核心认知、近期约定和目录概要；聊到常驻页没写的往日具体细节、以前原话，或拿不准有没有约过时，先用 wiki_open 翻回忆页或用 search_chatlog 查原话再答，查不到就直说记不太清或没有这回事，绝不要凭感觉编造，也别顺着不存在的事接茬。'
+    }
+    return '需要确认这个聊天以前说过什么、或拿不准某件事有没有提过时，先用 search_chatlog 查本聊天的原话记录再答，查不到就直说记不太清或没有这回事，绝不要编造。'
   }
   const base = '系统每轮只自动附带少量相关记忆；对方追问更早聊过的事、以前约过什么、或拿不准记没记过时，先用 recall_memory（或 lookup_person）查，怀疑某条记忆记混了用 read_memory(withContext:true) 展开当时原话，按日期或原话关键词翻往日对话用 search_chatlog。'
   if (kind === 'private' && cfg.memory.wiki !== false) {
@@ -28,7 +31,7 @@ export function buildMemoryTools({ memory, chat, sessionId = '', cfg, hub = null
   const current = chat.chatId
   const ownerId = String(cfg.ownerId || '').trim()
   const ownerPrivate = Boolean(ownerId && chat.kind === 'private' && String(chat.userId || '') === ownerId)
-  const activeWiki = ownerPrivate && cfg.memory.wiki !== false && cfg.memory.wikiMode === 'active'
+  const globalActiveWiki = cfg.memory.wiki !== false && cfg.memory.wikiMode === 'active'
   const senders = () => (typeof hub?.turnSenders === 'function' ? hub.turnSenders(sessionId) : hub?.speakersOf?.(sessionId)) || []
 
   const searchChatlogTool = defineTool({
@@ -40,6 +43,7 @@ export function buildMemoryTools({ memory, chat, sessionId = '', cfg, hub = null
       context: { type: 'number', description: '可选：按关键词查时前后各带几条上下文（0~8，默认 3）' },
       limit: { type: 'number', description: '可选：最多返回多少行（默认 30，最多 80）' },
     },
+    visibility: { chats: ['private', 'group'] },
     execute: async ({ query, day, context, limit }) => memory.searchOriginalLog(chat, { query, day, context: numOpt(context, 3), limit: numOpt(limit, 30) }),
   })
 
@@ -49,6 +53,7 @@ export function buildMemoryTools({ memory, chat, sessionId = '', cfg, hub = null
     properties: {
       title: str('可选：页路径或页名（如「回忆/2026-12」）；留空列出全部页名'),
     },
+    visibility: { ownerOnly: true },
     execute: async ({ title }) => {
       const viewerScope = ownerPrivate ? 'owner' : 'social'
       const t = String(title || '').trim()
@@ -69,9 +74,9 @@ export function buildMemoryTools({ memory, chat, sessionId = '', cfg, hub = null
     },
   })
 
-  // LLM Wiki 正式模式（active）：主人私聊只保留 wiki_open + search_chatlog，移除白天整页覆写 wiki_write 与旧碎片工具
-  if (activeWiki) {
-    return [wikiOpenTool, searchChatlogTool]
+  // LLM Wiki 正式模式（active，方案 A）：主人私聊只留 wiki_open + search_chatlog；群聊与非主人私聊退出旧 SQLite 碎片库，仅留按当前 chatId 隔离的 search_chatlog
+  if (globalActiveWiki) {
+    return ownerPrivate ? [wikiOpenTool, searchChatlogTool] : [searchChatlogTool]
   }
 
   return [
@@ -171,12 +176,12 @@ export default {
 
     api.context(({ chat, sessionId }) => (chat.kind === 'system' ? '' : memory.contextFor(chat, sessionId)))
     api.rule?.((kind) => memoryRuleText(kind, api.config()))
-    // #79：随消息变化的相关记忆放在「交给她的内容」里；LLM Wiki 正式模式下主人私聊零被动硬塞
+    // #79：随消息变化的相关记忆放在「交给她的内容」里；LLM Wiki 正式模式下全场景关闭旧库被动硬塞（方案 A）
     api.on('prompt', async (content, info) => {
       try {
         if (!info || !info.chat || info.chat.kind === 'system' || !Array.isArray(content)) return content
         const cfg = api.config()
-        if (cfg.memory?.wikiMode === 'active' && isOwnerPrivate(info.chat)) return content
+        if (cfg.memory?.wikiMode === 'active' && cfg.memory?.wiki !== false) return content
         const hits = memory.shouldAutoRecall(info.queryText || '') ? await memory.vectorHits(info.queryText || '', { respectForget: true }) : []
         const hint = memory.recallHint(info.chat, info.queryText || '', info.prevText || '', info.sessionId, info.speakers || [], hits)
         if (!hint) return content
@@ -190,7 +195,16 @@ export default {
 
     api.tool(({ chat, sessionId }) => buildMemoryTools({ memory, chat, sessionId, cfg: api.config(), hub }))
 
-    api.route('/memories', async (req) => ({ ok: true, items: memory.list(http.query(req).q || '').slice(0, 300), stats: memory.stats() }))
+    api.route('/memories', async (req) => {
+      const wikiMode = api.config().memory?.wikiMode || 'shadow'
+      return {
+        ok: true,
+        items: memory.list(http.query(req).q || '').slice(0, 300),
+        stats: memory.stats(),
+        wikiMode,
+        ...(wikiMode === 'active' ? { notice: '当前已启用 LLM Wiki 正式模式，旧 SQLite 记忆库仅作历史只读存档，后台不再自动写入（面板仍支持手动查看/增删）。' } : {}),
+      }
+    })
     api.route('/memory/add', async (req) => {
       const b = await http.body(req)
       return memory.add({ text: b.text, aboutName: b.aboutName || '', about: b.about || '', importance: b.importance ?? 0.6, tags: b.tags || [], source: 'panel', validFrom: b.validFrom, validUntil: b.validUntil })

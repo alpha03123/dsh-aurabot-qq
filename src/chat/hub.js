@@ -4,7 +4,7 @@
 // 每个 QQ 会话一个 DSH 会话，统一放在「Aurabot · QQ」工作区，主人可以在 DSH 侧栏点开看、插手。
 
 import { personaName, personaTags } from '../persona/personas.js'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
@@ -108,6 +108,35 @@ export function createHub({ dsh, getConfig, log, onebot, stickers, tts, buildToo
   const privateSources = new Map() // 私聊 QQ 号 → 最近一次临时会话的来源群
   const recentMedia = createRecentMedia({ log }) // 最近发来的图片和表情，短期落盘恢复
   const recentFiles = new Map() // chatId → 最近发来的文件
+  // 主动发图短时去重表（5 分钟 TTL）：解决「代码先发图 + 推给模型配话 + 模型再调发图工具」导致的重复发图
+  const AUTO_IMAGE_DEDUP_MS = 5 * 60_000
+  const recentAutoImages = new Map() // `${chatId}|${sha256}` → timestamp
+  function imageHashOf(fileOrBuf) {
+    try {
+      const buf = Buffer.isBuffer(fileOrBuf) ? fileOrBuf : (typeof fileOrBuf === 'string' && existsSync(fileOrBuf) ? readFileSync(fileOrBuf) : null)
+      if (!buf || !buf.length) return ''
+      return createHash('sha256').update(buf).digest('hex')
+    } catch { return '' }
+  }
+  function pruneAutoImages(now = Date.now()) {
+    for (const [k, at] of recentAutoImages) if (now - at > AUTO_IMAGE_DEDUP_MS) recentAutoImages.delete(k)
+  }
+  function noteAutoImage(chatId, fileOrBuf) {
+    const h = imageHashOf(fileOrBuf)
+    if (!chatId || !h) return false
+    const now = Date.now()
+    pruneAutoImages(now)
+    recentAutoImages.set(`${String(chatId)}|${h}`, now)
+    return true
+  }
+  function isRecentAutoImage(chatId, fileOrBuf) {
+    const h = imageHashOf(fileOrBuf)
+    if (!chatId || !h) return false
+    const now = Date.now()
+    pruneAutoImages(now)
+    const at = recentAutoImages.get(`${String(chatId)}|${h}`)
+    return Boolean(at && now - at <= AUTO_IMAGE_DEDUP_MS)
+  }
   // 「她挑 / 只听主人的」：这一轮收到的表情先按会话记着，她想收时凭编号来取。
   // 落盘存一份 —— 只在内存里的话，DSH 一重启就什么都没有了，她只好绕路（拷附件 + add_sticker）。
   const stickerStash = new Map() // chatId → { at, segs: [seg] }
@@ -2621,6 +2650,8 @@ export function createHub({ dsh, getConfig, log, onebot, stickers, tts, buildToo
     chatLogOf,
     forgetChatLog,
     noteSaid,
+    noteAutoImage,
+    isRecentAutoImage,
     chatLogDays,
     deleteChatLog,
     sessions: () => map().chats,

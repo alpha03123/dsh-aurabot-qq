@@ -75,12 +75,14 @@ export async function createAdapter({ dsh, getConfig, dataDir, log, repoDir }) {
       return join(dataDir, 'modules-data', 'autonomy', 'activity.jsonl')
     },
 
-    async chatContext({ now } = {}) {
+    async chatContext({ now, chat: customChat } = {}) {
       const cfg = activeConfig()
-      const chat = ownerChatOf()
+      const chat = customChat || ownerChatOf()
+      const isOwnerPriv = chat.kind === 'private' && String(chat.userId || '') === String(cfg.ownerId || '')
+      const ruleKind = isOwnerPriv ? 'private' : 'social'
       const persona = currentPersonaText(cfg.persona?.current)
-      const memRule = memoryRuleText('private', cfg)
-      const rules = rulesText('private', cfg, {
+      const memRule = memoryRuleText(ruleKind, cfg)
+      const rules = rulesText(ruleKind, cfg, {
         off: new Set(['stickers', 'imagegen', 'bili', 'song', 'qq-tools']),
         extra: memRule ? [memRule] : [],
       })
@@ -119,6 +121,28 @@ export async function createAdapter({ dsh, getConfig, dataDir, log, repoDir }) {
       }))
 
       return { system, tools }
+    },
+
+    getConfig: activeConfig,
+    rulesTextFor(kind, opts) {
+      return rulesText(kind, activeConfig(), opts)
+    },
+    personaText() {
+      return currentPersonaText(activeConfig().persona?.current)
+    },
+    memoryRuleFor(kind) {
+      return memoryRuleText(kind, activeConfig())
+    },
+    residentFor(chat) {
+      return memory.contextFor(chat || ownerChatOf(), '')
+    },
+    async searchChatlogFor(chat, query) {
+      const res = memory.searchOriginalLog(chat || ownerChatOf(), { query: String(query || ''), limit: 30, context: 3 })
+      return res?.lines?.length ? String(res.message || '') : ''
+    },
+    wikiOpen(title) {
+      const r = memory.wiki.open(String(title || ''), { viewerScope: 'owner' })
+      return r.ok ? `【${r.page.path || r.page.title}】\n${r.page.body}` : (r.message || '没找到')
     },
 
     async searchChatlog(query) {

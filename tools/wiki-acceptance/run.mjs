@@ -32,7 +32,7 @@ const { values: args } = parseArgs({
 const mode = args.mode
 if (!['replay', 'real'].includes(mode)) throw new Error('--mode 只能是 replay 或 real')
 const suite = String(args.suite || 'a').toLowerCase()
-if (!['a', 'b'].includes(suite)) throw new Error('--suite 只能是 a 或 b')
+if (!['a', 'b', 'c'].includes(suite)) throw new Error('--suite 只能是 a、b 或 c')
 const stampStr = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')
 const sourceDir = resolve(args.source || process.env.REPLAY_SOURCE_DIR || join(homedir(), '.dsh', 'plugins-data', 'aurabot'))
 const outPrefix = mode === 'replay' && suite !== 'a' ? `${mode}-${suite}` : mode
@@ -124,8 +124,26 @@ if (mode === 'replay') {
       text,
       ...(opt?.forgotten ? { forgottenAt: at(day, hm) + 500 } : {}),
     }))
-    appendJsonl(join(dataDir, 'chatlog', `${day}.jsonl`), rows)
+    // 群聊记录（Suite C 用：[hm, groupId, who, uid, text]；who==='o' 代表主人，who==='b' 代表星璃）
+    const groupRows = (spec.groupChat || []).map(([hm, gid, who, uid, text], i) => ({
+      t: at(day, hm) + i * 1000,
+      chatId: String(gid).startsWith('group:') ? String(gid) : `group:${gid}`,
+      who: who === 'o' ? ownerName : who === 'b' ? 'bot' : String(who),
+      ...(who === 'o' ? { uid: ownerId } : uid ? { uid: String(uid) } : {}),
+      text,
+    }))
+    appendJsonl(join(dataDir, 'chatlog', `${day}.jsonl`), [...rows, ...groupRows])
     appendJsonl(activityFile, (spec.activity || []).map(([hm, action, detail]) => ({ at: at(day, hm), action, why: '', detail, note: detail })))
+    if (Array.isArray(spec.biliHistory) && spec.biliHistory.length) {
+      const bf = join(dataDir, 'bili.json')
+      let cur = { day, runs: 0, comments: 0, replies: 0, lastRun: 0, lastReplyCheck: 0, seen: [], repliedFeed: [], history: [] }
+      if (existsSync(bf)) { try { cur = JSON.parse(readFileSync(bf, 'utf8')) } catch {} }
+      cur.history = Array.isArray(cur.history) ? cur.history : []
+      for (const [hm, kind, bvid, title, text] of spec.biliHistory) {
+        cur.history.unshift({ at: at(day, hm), kind, bvid, title, ...(text ? { text } : {}) })
+      }
+      writeFileSync(bf, JSON.stringify(cur, null, 2))
+    }
     if (spec.forget) {
       setClock(at(day, spec.forget.at))
       try { await adapter.forget(spec.forget.keyword, { now: Date.now() }) } catch (e) { say(`  [forget 出错] ${e.message}`) }

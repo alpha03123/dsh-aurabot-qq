@@ -754,6 +754,7 @@ export function createBili({ getConfig, hub, memory, log, dsh, api: injected, vi
       if (!id || id.short) return { ok: false, message: '短链打不开' }
     }
     const x = await lookAt(id)
+    const s = load(); record(s, { kind: 'watch', title: x.info.title, bvid: x.info.bvid }); save(s)
     memory?.addEvent?.({ kind: 'seen', meta: { title: x.info.title, author: x.info.author, url: link(x.info.bvid), platform: 'bili', id: x.info.bvid }, text: `看了别人发来的 B 站视频《${x.info.title}》`, tags: ['B站'], importance: 0.4 })
     return {
       ok: true,
@@ -817,6 +818,7 @@ export function createBili({ getConfig, hub, memory, log, dsh, api: injected, vi
   return {
     run, checkReplies, watch, comment, setSign, setAvatar, tick, account, sendShot, listShots, recent, video,
     libraryShots, shotFileOf, deleteShot, savedForChat,
+    hasShots: () => shots.count() > 0,
     dispose() { stopped = true },
     state: () => {
       const s = today(load())

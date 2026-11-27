@@ -41,9 +41,8 @@ export default {
     })
 
     // 看视频谁发的链接都能看，评论要主人开口；
-    // 即使面板关了 bili.enabled，只要本地有自主生活刷过存下来的视频，也保留只读的 bili_recent / bili_video，避免「攒着想聊却翻不到细节」的记忆断层。
+    // 即使面板关了 bili.enabled，只要本地有自主生活刷过存下来的视频，也保留只读的 bili_recent / bili_video（仅主人私聊可见）。
     api.tool(({ chat, sessionId }) => {
-      if (chat.kind === 'system') return []
       const enabled = Boolean(api.config().bili.enabled)
       const readOnlyArchive = [
         defineTool({
@@ -51,6 +50,7 @@ export default {
           description: '查你最近在 B 站看过、评过、分享给主人的视频（标题 + 链接 + 你当时的互动）。主人问「刚才那个视频链接发我」「你最近刷了啥」时用；query 填标题里的词，不填就是最近几个。',
           properties: { query: str('可选：标题里的词') },
           required: [],
+          visibility: { ownerOnly: true },
           execute: async ({ query }) => bili.recent(String(query || '')),
         }),
         defineTool({
@@ -58,6 +58,7 @@ export default {
           description: '翻一个你看过的 B 站视频的完整内容：字幕 / 语音转写全文（带时间）、画面、弹幕、评论区、你发过的评论与互动、链接。聊到某个视频的细节（讲了啥、哪段、评论怎么说、你当时评了啥）时用，只挑对方问到的部分自然接话，别照念全文。query 填 BV 号或标题里的词；字幕长会分页，page 填第几页。',
           properties: { query: str('BV 号或标题里的词'), page: str('可选：字幕第几页，默认 1') },
           required: ['query'],
+          visibility: { ownerOnly: true },
           execute: async ({ query, page }) => bili.video(String(query || ''), Number(page) || 1),
         }),
       ]
@@ -68,6 +69,7 @@ export default {
           description: '打开一个 B 站视频看看：读标题、简介、字幕、画面和热评，看完再跟大家聊。别人发来 B 站链接、BV 号或分享卡片时用。看完按自己性格挑最戳你的 1~2 个点随口聊，别报菜名或写总结腔。link 填链接或 BV 号。',
           properties: { link: str('B 站链接、b23.tv 短链或 BV 号') },
           required: ['link'],
+          visibility: { chats: ['private', 'group'] },
           execute: async ({ link }) => bili.watch(String(link || '')),
         }),
         ...readOnlyArchive,
@@ -76,6 +78,15 @@ export default {
           description: '在一个 B 站视频下发评论（只有主人让你发的时候才用）。评论保持你自己的性格和日常网感，短句自然吐槽或接梗，别写复述剧情的总结腔。link 填链接或 BV 号，text 是评论内容。要 @ 人就写 @完整昵称 并在后面空一格，@主人 会换成主人的 B 站号。',
           properties: { link: str('B 站链接或 BV 号'), text: str('评论内容') },
           required: ['link', 'text'],
+          visibility: {
+            chats: ['private', 'group'],
+            require: (where, cfg) => {
+              const p = permOf(cfg, 'biliComment')
+              if (p === 'off') return false
+              if (p === 'owner') return where.chat?.kind === 'private' && String(where.chat.userId || '') === String(cfg.ownerId || '')
+              return true
+            },
+          },
           execute: async ({ link, text }) => {
             // 评论权限：off / owner / all；owner 模式要求本轮所有说话人都是主人
             const perm = permOf(api.config(), 'biliComment')
@@ -84,12 +95,13 @@ export default {
             return bili.comment(String(link || ''), String(text || ''))
           },
         }),
-        // 截图：刷 B 站看画面时截下来的那些帧，存在本机，随时能挑一张发出来
+        // 截图：刷 B 站看画面时截下来的那些帧，存在本机；仅在启用截帧（shotChance > 0）时挂载
         defineTool({
           name: 'send_shot',
           description: '把你在 B 站视频里截到的画面发到当前聊天。主人说「发张截图」「给我看看你刷到的」「刚才那个视频长啥样」这类话时用。query 填视频标题里的词或想看的内容，不填就挑最近的一张。',
           properties: { query: str('可选：视频标题关键词，或想看的内容') },
           required: [],
+          visibility: { ownerOnly: true, require: (_w, cfg) => Number(cfg.bili?.shotChance) > 0 },
           execute: async ({ query }) => {
             if (!hub.turnSendersAllOwner(sessionId)) return { ok: false, message: '截图只给主人看' }
             return bili.sendShot({ chatId: chat.chatId, query: String(query || '') })
@@ -100,6 +112,7 @@ export default {
           description: '看看你手上还有哪些 B 站截图（来自哪个视频、第几秒）。挑截图之前可以先看一眼。',
           properties: { query: str('可选，按视频标题筛选') },
           required: [],
+          visibility: { ownerOnly: true, require: (_w, cfg) => Number(cfg.bili?.shotChance) > 0 },
           execute: async ({ query }) => {
             if (!hub.turnSendersAllOwner(sessionId)) return { ok: false, message: '截图只给主人看' }
             return bili.listShots(String(query || ''))

@@ -24,6 +24,7 @@ export const MEM_LIMITS = {
   WIKI_REFRESH_FACTS: 60,    // 刷新认识页参考的记忆条数
   WIKI_REFRESH_TOKENS: 6000, // 刷新认识页输出预算
   WIKI_DREAM_TOKENS: 12000,  // 新版结构化 Dreaming 输出预算
+  WIKI_DREAM_GROUP_CHARS: 12000, // 单日单个群聊整段交给 Dreaming 的上限
   WIKI_EXTRA_CONTEXT: 8000,  // 睡前传给认识页的日程与核实线索上限
 
   // 近期事实 / 召回 / 跨会话 / 原话检索上限

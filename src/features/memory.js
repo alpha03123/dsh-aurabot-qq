@@ -448,8 +448,9 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl }) {
   function contextFor(chat, sessionId) {
     const cfg = getConfig().memory
     if (!cfg.enabled) return ''
-    // LLM Wiki 正式模式（active）：主人私聊只直注常驻四页（认识/主人、认识/近期与约定、我、认识/目录），零碎片重叠
-    if (cfg.wikiMode === 'active' && isOwnerPrivate(chat) && cfg.wiki !== false) {
+    // LLM Wiki 正式模式（active）：主人私聊只直注常驻四页，非主人/群聊彻底退出旧 SQLite 碎片注入
+    if (cfg.wikiMode === 'active' && cfg.wiki !== false) {
+      if (!isOwnerPrivate(chat)) return ''
       const res = wiki.residentText()
       if (!res.text) return ''
       return res.text.length > MEM_LIMITS.OWNER_RESIDENT ? res.text.slice(0, MEM_LIMITS.OWNER_RESIDENT) + '…' : res.text

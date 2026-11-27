@@ -352,12 +352,13 @@ export function createMemoryDream({
     const owner = String(cfg.ownerId || '')
     const isOwnerChat = Boolean(owner && id === `private:${owner}`)
     const wikiMode = cfg.memory?.wikiMode || 'shadow'
-    const activeWiki = isOwnerChat && cfg.memory?.wiki !== false && wikiMode === 'active'
+    const isGlobalActiveWiki = cfg.memory?.wiki !== false && wikiMode === 'active'
+    const activeWiki = isOwnerChat && isGlobalActiveWiki
     const shadowWiki = isOwnerChat && cfg.memory?.wiki !== false && wikiMode === 'shadow'
 
-    if (activeWiki) {
-      // 新版 LLM Wiki 正式模式：不再跑旧碎卡片提炼/合并/原话复核，直接跑 L0 原子 Wiki Dreaming
-      if (dream && wikiDream) {
+    if (isGlobalActiveWiki) {
+      // 新版 LLM Wiki 正式模式（方案 A）：全局停止旧碎卡片提炼/合并/原话复核；主人私聊直接跑 L0 原子 Wiki Dreaming
+      if (activeWiki && dream && wikiDream) {
         try { await wikiDream.nightly({ day, now: Date.now() }) } catch (error) { log.warn('睡后 LLM Wiki Dreaming 失败：', error.message) }
       }
     } else {
@@ -469,9 +470,11 @@ export function createMemoryDream({
       hub.setSessionHandoff(id, handoff, { day })
     }
     const archived = typeof hub?.resetChat === 'function' ? hub.resetChat(id) : false
-    const s = load()
-    s.rollovers = { ...(s.rollovers || {}), [id]: { day, at: Date.now(), lines: rawRows.length, hasSummary: Boolean(summary) } }
-    save(s)
+    if (!isGlobalActiveWiki) {
+      const s = load()
+      s.rollovers = { ...(s.rollovers || {}), [id]: { day, at: Date.now(), lines: rawRows.length, hasSummary: Boolean(summary) } }
+      save(s)
+    }
     log.info(`会话整理完成：${id}（归档=${archived}，交接 ${handoff.length} 字，近 ${rawRows.length} 条流水）`)
     return { ok: true, chatId: id, day, archived, handoffChars: handoff.length, lines: rawRows.length }
   }
