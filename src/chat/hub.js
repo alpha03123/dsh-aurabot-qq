@@ -78,7 +78,7 @@ export function assistantReplyText (message) {
   return message.content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n').trim()
 }
 
-export function createHub({ dsh, getConfig, log, onebot, stickers, tts, buildTools, contextProviders, onActivity, memoryScore, onMemoryCommand, onCommand, isMuted, dislikes, random = Math.random, moodEffects, localApi, hooks, availableModels, toolsGeneration, capabilitiesOf }) {
+export function createHub({ dsh, getConfig, log, onebot, stickers, tts, buildTools, contextProviders, personaProvider, onActivity, memoryScore, onMemoryCommand, onCommand, isMuted, dislikes, random = Math.random, moodEffects, localApi, hooks, availableModels, toolsGeneration, capabilitiesOf }) {
   // 心情对行为的影响（表情 / 语音概率、回复快慢、插话积极程度），没接就是 1
   const mood = () => (typeof moodEffects === 'function' ? moodEffects() : null) || { sticker: 1, voice: 1, delay: 1, chatty: 1 }
   const mapFile = () => dataDir('sessions.json')
@@ -475,15 +475,18 @@ export function createHub({ dsh, getConfig, log, onebot, stickers, tts, buildToo
     return { agent, sessionId: sid, level }
   }
 
-  /** 这个聊天要用的模型：主人按聊天指定的 > 面板里选的全局模型（或 DSH 默认），扩展模块还可以再按聊天改。 */
+  /** 这个聊天要用的模型：主人按聊天指定的 > 面板里选的全局模型（或 DSH 默认），扩展模块还可以再按聊天改。
+   *  思考强度分层：决策/后台会话（kind=system）沿用全局 reasoningEffort（默认 high）；日常私聊/群聊未显式指定时默认 low，避免过度思考磨平语气。 */
   function targetModel(chat) {
     const cfg = getConfig()
     const t = defaultModel(dsh, cfg)
-    let sel = t ? { provider: t.provider, model: t.model, reasoningEffort: cfg.model.reasoningEffort || '' } : null
+    const isSystem = chat?.kind === 'system'
+    const baseEffort = isSystem ? (cfg.model.reasoningEffort || 'high') : 'low'
+    let sel = t ? { provider: t.provider, model: t.model, reasoningEffort: baseEffort } : null
     // 主人按聊天指定的模型（私聊 QQ 号 > 群号 > 所有私聊 / 所有群默认）；没指定或指定的模型已不存在就用上面的
     try {
       const r = resolveChatModel(cfg, chat, typeof availableModels === 'function' ? availableModels() : null)
-      if (r) sel = { provider: r.provider, model: r.model, reasoningEffort: r.reasoningEffort || cfg.model.reasoningEffort || '' }
+      if (r) sel = { provider: r.provider, model: r.model, reasoningEffort: r.reasoningEffort || baseEffort }
     } catch (error) {}
     if (hooks?.model && chat) {
       try {
@@ -600,6 +603,7 @@ export function createHub({ dsh, getConfig, log, onebot, stickers, tts, buildToo
       offs.push(agent.ctx.systemPrompt.context({
         name: 'aurabot-context',
         order: 905,
+        required: true,
         text: () => {
           const parts = []
           for (const p of contextProviders || []) {
@@ -618,6 +622,29 @@ export function createHub({ dsh, getConfig, log, onebot, stickers, tts, buildToo
       }))
     } catch (error) {
       log.debug('挂上下文失败：', error.message)
+    }
+    if (typeof personaProvider === 'function') {
+      try {
+        offs.push(agent.ctx.systemPrompt.context({
+          name: 'aurabot-persona-anchor',
+          order: 950,
+          required: true,
+          text: () => {
+            try {
+              const text = cleanText(String(personaProvider({ chat, sessionId: sid }) || ''))
+              const active = currentPromptSources()
+              const sources = active?.chatId === chat.chatId ? active : sourcesFor(chat.chatId)
+              sources.persona = text
+              outputSources.set(chat.chatId, sources)
+              return text
+            } catch (error) {
+              return ''
+            }
+          },
+        }))
+      } catch (error) {
+        log.debug('挂人格压轴锚点失败：', error.message)
+      }
     }
     const rec = { agent, chatId: chat.chatId, offs, toolsKey }
     mounted.set(sid, rec)

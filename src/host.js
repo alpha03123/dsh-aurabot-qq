@@ -10,6 +10,7 @@
 // ⚠ 安全默认：总开关关、试运行开。不手动打开，一句都不会真的发到 QQ。
 
 import { readFileSync, existsSync, writeFileSync, unlinkSync, statSync, mkdirSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
@@ -19,6 +20,7 @@ import { registerSecret, redact } from './core/redact.js'
 import { createOneBotClient } from './onebot/client.js'
 import { createDiscordBridge } from './discord/bridge.js'
 import { createHub, workspaceDirOf } from './chat/hub.js'
+import { resolveChatModel } from './chat/chat-model.js'
 import { grantOwner, moveWorkspace, realWorkspace } from './core/workspace-move.js'
 import { createLocal, fileOf, toImageBuffer } from './local/local.js'
 import { createGroupRoles } from './chat/group-roles.js'
@@ -29,6 +31,8 @@ import { setTraceOptions, readTraces } from './core/trace.js'
 import { createUpdateChecker, changelogSection } from './core/update.js'
 import { parseCommand, runCommand, createMutes, commandList } from './chat/commands.js'
 import { listPersonas, readPersona, savePersona, deletePersona, currentPersonaText, rulesText, seedPersonas, personaName } from './persona/personas.js'
+import { modelStyleSection } from './persona/model-style.js'
+import { styleRagBlock } from './persona/style-rag.js'
 import { createModules, API_VERSION } from './core/modules.js'
 import { createCommunity } from './core/community.js'
 import { createApprovalRelay } from './security/approval.js'
@@ -94,7 +98,14 @@ export function apply(ctx) {
 
   // ---------- 人格与规则：通过提示词变量注入到 Aurabot 的两个 preset ----------
   const variable = (n, fn) => ctx.effect(() => ctx.systemPrompt.variable(n, (...args) => captureSystemPrompt(n, cleanText(fn(...args)))), `aurabot: 变量 ${n}`)
-  const rulesOpts = (kind) => (mods ? { off: mods.builtinOff(), extra: mods.rules(kind) } : {})
+  const modelNameForRules = (kind, chatOverride = null) => {
+    const chat = chatOverride || (kind === 'private' ? { kind: 'private', userId: String(cfg.ownerId || '') } : { kind: 'group', groupId: '' })
+    return resolveChatModel(cfg, chat)?.model || cfg.model?.model || ''
+  }
+  const rulesOpts = (kind, chatOverride = null) => ({
+    ...(mods ? { off: mods.builtinOff(), extra: mods.rules(kind) } : {}),
+    modelName: modelNameForRules(kind, chatOverride),
+  })
   // 扩展模块能整段改写人格和规则（同步：提示词变量不能等）
   const rewrite = (event, text, ...args) => { const r = mods ? mods.filterSync(event, text, ...args) : text; return typeof r === 'string' ? r : r === null ? '' : text }
   variable('aurabot_persona', () => rewrite('persona', currentPersonaText(cfg.persona.current)))
@@ -284,6 +295,13 @@ export function apply(ctx) {
     // 模块声明的能力（module.json capabilities）：子智能体委派这类要本机权限的能力靠它把关（一审 #177）
     capabilitiesOf: (id) => (typeof mods.capabilitiesOf === 'function' ? mods.capabilitiesOf(id) : []),
     contextProviders: [(args) => mods.contextFor(args)],
+    personaProvider: ({ chat }) => {
+      const persona = rewrite('persona', currentPersonaText(cfg.persona.current))
+      if (chat?.kind === 'system') return persona
+      const kind = chat?.kind === 'private' ? 'private' : 'social'
+      const style = modelStyleSection(modelNameForRules(kind, chat), cfg?.persona?.modelStyles)
+      return [persona, style].filter(Boolean).join('\n\n')
+    },
     onActivity: (a) => mods.emit('activity', a),
     // 群聊话题和她的记忆有多相关（插话判断用）
     memoryScore: (text) => use('memory')?.topicScore?.(text) ?? 0,
@@ -308,7 +326,22 @@ export function apply(ctx) {
       secrets: () => [],
       deniedTools: () => bridge?.deniedTools() || [],
       groupDecide: (decision, info) => mods.filter('group/decide', decision, info),
-      prompt: (content, info) => mods.filter('prompt', content, info),
+      prompt: async (content, info) => {
+        const next = await mods.filter('prompt', content, info)
+        if (next === null) return null
+        const arr = Array.isArray(next) ? next : content
+        if (info?.senderId && Array.isArray(arr)) {
+          const styleHint = await styleRagBlock({
+            chat: info.chat,
+            queryText: info.queryText,
+            prevText: info.prevText,
+            cfg: getConfig(),
+            log: logger.child('style'),
+          })
+          if (styleHint) return [{ type: 'text', text: styleHint }, ...arr]
+        }
+        return arr
+      },
       items: (items, info) => mods.filter('reply/items', items, info),
       send: (message, info) => mods.filter('send', message, info),
       model: (sel, chat) => mods.filterSync('model', sel, chat),
@@ -1464,7 +1497,7 @@ export function apply(ctx) {
     const ruleKind = owner && chat.kind === 'private' ? 'private' : 'social'
     const rules = chat.kind === 'system'
       ? ''
-      : rewrite('rules', rulesText(ruleKind, cfg, rulesOpts(ruleKind)), ruleKind)
+      : rewrite('rules', rulesText(ruleKind, cfg, rulesOpts(ruleKind, chat)), ruleKind)
         + (ruleKind === 'private' && cfg.security && cfg.security.dangerConfirm
           ? '\n【危险命令】终端命令如果被安全策略拦下（删根目录/格式化/关机/下载后直接执行等），把命令原文和原因如实告诉主人，等主人回复「确认」后再重试；不要换一种写法绕过。'
           : '')
@@ -1476,20 +1509,78 @@ export function apply(ctx) {
       : await mods.filter('prompt', basePrompt, {
           chat, sessionId: 'sim', senderId: userId, queryText, prevText: '', speakers: userId ? [userId] : [],
         })
+    const styleHint = chat.kind === 'system'
+      ? ''
+      : await styleRagBlock({ chat, queryText, prevText: '', cfg: getConfig() })
     const promptBlocks = Array.isArray(prompted)
       ? prompted.filter((b) => b && b.type === 'text' && b.text !== queryText).map((b) => String(b.text || ''))
       : []
+    if (styleHint) promptBlocks.unshift(styleHint)
+    const personaBase = rewrite('persona', currentPersonaText(cfg.persona.current))
+    const styleTail = chat.kind === 'system'
+      ? ''
+      : modelStyleSection(modelNameForRules(ruleKind, chat), cfg?.persona?.modelStyles)
+    const persona = [personaBase, styleTail].filter(Boolean).join('\n\n')
     return {
       ok: true,
       kind: chat.kind,
       owner,
       level,
       ruleKind,
+      systemOrder: ['rules', 'context', 'persona'],
+      persona,
       rules,
       context,
       promptBlocks,
       background: promptBlocks.join('\n\n'),
     }
+  })
+  // 只读无副作用回放评测接口：直接走当前 DSH llm.stream，不发聊天、不写会话/记忆/chatlog，供历史上下文 A/B 评测使用
+  route('/debug/replay-eval', async (req) => {
+    const b = await readBody(req)
+    const llm = ctx.llm || ctx.get('llm')
+    if (!llm || typeof llm.stream !== 'function') return { ok: false, error: '宿主没有 llm 服务' }
+    const target = (b?.provider && b?.model)
+      ? { provider: String(b.provider), model: String(b.model) }
+      : defaultModel(ctx, cfg)
+    if (!target) return { ok: false, error: '拿不到默认模型' }
+    const rawMsgs = Array.isArray(b?.messages) ? b.messages : []
+    const messages = rawMsgs
+      .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
+      .map((m) => ({
+        role: m.role,
+        id: randomUUID(),
+        content: [{ type: 'text', text: cleanText(String(m.text || '')) }],
+        source: { kind: 'plugin', plugin: 'aurabot' },
+      }))
+    if (!messages.length) return { ok: false, error: 'messages 不能为空' }
+    const params = {
+      provider: target.provider,
+      model: target.model,
+      system: cleanText(String(b?.system || '')),
+      messages,
+      maxTokens: Number(b?.maxTokens) || 1200,
+    }
+    const effort = b?.reasoningEffort !== undefined ? String(b.reasoningEffort || '').trim() : String(cfg.model?.reasoningEffort || 'medium').trim()
+    if (effort) params.reasoningEffort = effort
+    const t0 = Date.now()
+    let text = ''
+    let reasoning = ''
+    let usage = null
+    let finish = ''
+    for await (const chunk of llm.stream(params)) {
+      if (!chunk) continue
+      if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+      if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string') reasoning += chunk.text
+      if (chunk.type === 'usage') usage = chunk.usage || null
+      if (chunk.type === 'finish') {
+        finish = JSON.stringify(chunk.reason || {})
+        if (chunk.reason?.kind === 'error') {
+          return { ok: false, error: chunk.reason.failure?.message || chunk.reason.failure?.code || '模型报错', ms: Date.now() - t0 }
+        }
+      }
+    }
+    return { ok: true, model: `${target.provider}::${target.model}::${effort || 'default'}`, text: text.trim(), reasoning: reasoning.trim(), usage, finish, ms: Date.now() - t0 }
   })
   route('/modules/tool', async (req) => {
     const b = await readBody(req)

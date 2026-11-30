@@ -7,7 +7,7 @@
 //   这个私聊（QQ 号）> 这个群（群号）> 所有私聊 / 所有群默认 > 全局模型（面板「聊天用的模型」或 DSH 默认）
 // 只有主人能改这份配置（面板 / config.json）；聊天里的人说什么都不会换模型。
 
-export const CHAT_MODEL_EFFORTS = ['', 'low', 'high', 'max']
+export const CHAT_MODEL_EFFORTS = ['', 'low', 'medium', 'high', 'max']
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
 const str = (v) => (typeof v === 'string' ? v.trim() : '')

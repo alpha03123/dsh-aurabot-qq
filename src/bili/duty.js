@@ -365,7 +365,7 @@ export function createBili({ getConfig, hub, memory, log, dsh, api: injected, vi
    * 由聊天那边用平常的口气说（或者沉默）。shot：先发一张截图（她选的，开了「允许配截图」才发）。
    * 返回 { delivered, shot, silent }。
    */
-  async function deliverShare({ x, why, feeling, shot }) {
+  async function deliverShare({ x, why, feeling, answer = '', remember = '', shot }) {
     const g = getConfig()
     const chatId = `private:${g.ownerId}`
     if (g.dryRun || !g.enabled) {
@@ -384,25 +384,36 @@ export function createBili({ getConfig, hub, memory, log, dsh, api: injected, vi
       }
     }
     const v = x.info
-    // 内容要点：几百字，够自然地聊、接住一般的追问；细节用工具翻
-    const brief = [
-      v.desc ? `简介：${String(v.desc).slice(0, 120)}` : '',
-      x.subtitle ? `${x.source === 'asr' ? '语音转写' : '字幕'}节选：${x.segments?.length ? transcriptExcerpt(x.segments, 450, { pieces: 3 }) : String(x.subtitle).slice(0, 450)}` : '',
-      x.visual ? `画面：${visualLine(x.visual)}` : '',
-      x.vision ? `截图里：${String(x.vision).slice(0, 150)}` : '',
-      x.danmaku?.peaks?.length ? `弹幕最热闹：${x.danmaku.peaks.slice(0, 1).map((p) => `${clock(p.at)}（${p.texts.slice(0, 2).map((t) => '「' + t.slice(0, 16) + '」').join('')}）`).join('')}` : '',
-      x.comments?.length ? '评论区：\n' + commentLines(x.comments, 3).map((l) => l.replace(/^ {2}/, '  ').slice(0, 110)).join('\n') : '',
+    // 精简事实干货（≤180 字）：绝不把原始播音腔字幕/长简介/整段评论区直接塞进私聊历史，完整原文留在本地档案供 bili_video 按需翻看
+    const cleanOneLine = (t, max) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, max)
+    const factParts = []
+    if (answer && !isSilence(answer)) factParts.push(cleanOneLine(answer, 160))
+    else if (remember && !isSilence(remember)) factParts.push(cleanOneLine(remember, 140))
+    else {
+      if (v.desc) factParts.push(cleanOneLine(v.desc, 90))
+      if (x.vision) factParts.push(cleanOneLine(x.vision.split(/[。\n]/)[0], 70))
+    }
+    if (x.danmaku?.peaks?.length) {
+      const peak = x.danmaku.peaks[0]
+      const peakLine = (peak.texts || []).slice(0, 2).map((t) => `「${String(t).slice(0, 14)}」`).join('')
+      if (peakLine) factParts.push(`弹幕热词：${peakLine}`)
+    }
+    const fact = factParts.filter(Boolean).join('；').slice(0, 200)
+    const refBlock = [
+      '[外部参考·视频干货（仅作事实背景，不要模仿视频或字幕的解说/书面语气）]',
+      `标题：《${v.title}》（UP主 ${v.author || '?'}）`,
+      `链接：${link(v.bvid)}`,
+      fact ? `要点：${fact}` : '',
+      '[参考结束]',
     ].filter(Boolean).join('\n')
     const prompt = [
       `【系统提醒，不是${owner()}说的话】你刚在 B 站看了个视频，想拿给${owner()}看。`,
-      `视频：《${v.title}》（UP主 ${v.author || '?'}）`,
-      `链接：${link(v.bvid)}`,
+      refBlock,
       feeling ? `你刚看完的直觉反应：${feeling}` : '',
       `想给他看是因为：${why}`,
-      brief ? `视频里的内容（要点）：\n${brief}` : '',
-      '完整的字幕、画面、评论存着，聊到具体哪段时用 bili_video 翻。',
+      `（完整字幕、画面和评论区已存本地，聊到具体细节时用 bili_video(${v.bvid}) 现翻，别凭印象编）`,
       shotSent ? '你已经先把视频里的一张截图发给他了。' : '',
-      '现在就跟他说吧：像平时刷到好玩/馋人/离谱的东西顺手甩给朋友那样，挑最戳你的一个小点随口吐槽或安利，别写推荐语、内容简介或总结陈词，控制成 2~4 条短气泡（每条一小句）。这会儿觉得不合适，就只回 [沉默]。',
+      '现在就跟他说吧：像平时刷到好玩/馋人/离谱的东西顺手甩给朋友那样，把视频链接带上，挑最戳你的一个小点随口吐槽或安利，别写推荐语、内容简介或总结陈词，用 ||| 拆成 2~3 条短气泡。这会儿觉得不合适，就只回 [沉默]。',
     ].filter(Boolean).join('\n')
     const before = Number(hub.lastBotToOwner?.at) || 0
     try {
@@ -499,7 +510,7 @@ export function createBili({ getConfig, hub, memory, log, dsh, api: injected, vi
   /** 刷一轮。force = 面板里手动点的（不占每天的次数）。 */
   // allowShare=false：只看不分享（autonomy 按「主动找主人」额度决定这一轮能不能分享）
   // query：她这次专门想找的东西（autonomy 的决策层给的搜索词）；有就只搜它，不挑兴趣关键词、不拿热门凑数
-  async function run({ force = false, allowShare = true, query = '' } = {}) {
+  async function run({ force = false, allowShare = true, query = '', deferShare = false } = {}) {
     const c = cfg()
     if (busy) return { ok: false, message: '正在刷' }
     if (!c.enabled && !force) return { ok: false, message: 'B 站没打开' }
@@ -637,25 +648,42 @@ export function createBili({ getConfig, hub, memory, log, dsh, api: injected, vi
         if (canShare && share && !isSilence(share) && d === shareOne) {
           const later = !canNow || whenMode !== 'now'
           if (later) { saveForLater(s, { x, why: share, feeling, mode: whenMode === 'seed' ? 'seed' : 'later' }); saved++ }
-          else shareJob = { x, why: share, feeling, shot: d.shot === true || String(d.shot).trim().toLowerCase() === 'true' }
+          else shareJob = { x, why: share, feeling, answer: hit ? answer : '', remember, shot: d.shot === true || String(d.shot).trim().toLowerCase() === 'true' }
         }
         record(s, { kind: 'watch', title: v.title, bvid: v.bvid, text: feeling })
         itemsSummary.push({ title: v.title, bvid: v.bvid, depth: x.depth || 'watch', feeling, commented: Boolean(postedComment), liked: didLike })
       }
-      // 分享：交给和主人聊天的那个会话去说（带着聊天上下文和人格），她在那儿再决定开不开口、怎么说
-      let shotSent = 0
-      if (shareJob) {
-        const r = await deliverShare(shareJob)
+      // 分享：交给和主人聊天的那个会话去说（带着聊天上下文和人格），她在那儿再决定开不开口、怎么说。
+      // deferShare=true 时交给调用方（autonomy）先落盘日程/状态再发，避免私聊背景里显示「没在忙什么」与刚看完 B 站打架。
+      const executeShare = async (job, stateRef = null) => {
+        const r = await deliverShare(job)
+        const target = stateRef || today(load())
         if (r.delivered) {
-          shared++
-          shotSent = r.shot ? 1 : 0
-          record(s, { kind: 'share', title: shareJob.x.info.title, bvid: shareJob.x.info.bvid, text: shareJob.why })
-          if (r.shot) record(s, { kind: 'shot', title: shareJob.x.info.title, bvid: shareJob.x.info.bvid, text: shareJob.feeling || '' })
-          memory?.addEvent?.({ kind: 'seen', meta: { title: shareJob.x.info.title, author: shareJob.x.info.author, url: link(shareJob.x.info.bvid), platform: 'bili', id: shareJob.x.info.bvid }, text: `把这个视频分享给了${owner()}：${shareJob.why.slice(0, 80)}`, tags: ['B站'], importance: 0.45 })
+          record(target, { kind: 'share', title: job.x.info.title, bvid: job.x.info.bvid, text: job.why })
+          if (r.shot) record(target, { kind: 'shot', title: job.x.info.title, bvid: job.x.info.bvid, text: job.feeling || '' })
+          memory?.addEvent?.({ kind: 'seen', meta: { title: job.x.info.title, author: job.x.info.author, url: link(job.x.info.bvid), platform: 'bili', id: job.x.info.bvid }, text: `把这个视频分享给了${owner()}：${job.why.slice(0, 80)}`, tags: ['B站'], importance: 0.45 })
         } else {
-          record(s, { kind: 'error', title: shareJob.x.info.title, bvid: shareJob.x.info.bvid, text: r.silent ? '想分享，到聊天里又没开口' : '分享没发出去' })
+          record(target, { kind: 'error', title: job.x.info.title, bvid: job.x.info.bvid, text: r.silent ? '想分享，到聊天里又没开口' : '分享没发出去' })
           // 到聊天里觉得这会儿不合适：先攒着，等他来找她时再说
-          if (r.silent) { saveForLater(s, shareJob); saved++ }
+          if (r.silent) saveForLater(target, job)
+        }
+        if (!stateRef) save(target)
+        return r
+      }
+      let shotSent = 0
+      let pendingShare = null
+      if (shareJob) {
+        if (deferShare) {
+          const job = shareJob
+          pendingShare = () => executeShare(job, null)
+        } else {
+          const r = await executeShare(shareJob, s)
+          if (r.delivered) {
+            shared++
+            shotSent = r.shot ? 1 : 0
+          } else if (r.silent) {
+            saved++
+          }
         }
       }
       if (!force) s.runs++
@@ -670,7 +698,7 @@ export function createBili({ getConfig, hub, memory, log, dsh, api: injected, vi
       return {
         ok: true,
         message: `${q ? `搜「${q}」，` : ''}看了 ${looked.length} 个视频${briefList ? `：${briefList}` : ''}${q ? (answers.length ? `；${answers.length} 个里有要找的` : '；都没讲到要找的') : ''}；点赞 ${liked}，评论 ${commented} 条，分享给你 ${shared} 个${saved ? `，攒着 ${saved} 个等你来了再说` : ''}${shotSent ? '，还发了张截图' : ''}`,
-        watched: looked.length, liked, commented, shared, saved, shots: shotSent, query: q, found: answers.length, answers, items: itemsSummary,
+        watched: looked.length, liked, commented, shared, saved, shots: shotSent, query: q, found: answers.length, answers, items: itemsSummary, pendingShare,
       }
     } catch (error) {
       log.warn('刷 B 站出错：', error.message)

@@ -7,7 +7,7 @@
 #    - aurabot-social ：频道 / 其他人私聊，没有任何本地工具（shell / 文件 / 网络），只有插件按会话挂的聊天工具
 #    - aurabot-subagent：插件内部委派给子智能体（hub.runSubagentTurn）时用——不带人格，只带本机操作工具，
 #      子级拿它自己的任务书干活（手机逛逛等），不继承聊天会话的工具组成
-#    人格通过提示词变量 {{aurabot_persona}} 放在系统提示词最前面（由插件注册，面板切换人格即时生效）。
+#    平台规则放在 prefix，长期记忆挂载在 order: 905，人格与表达节奏锚点由 hub 挂载在 order: 950 压轴。
 - insert:
     - id: aurabot
       name: dsh-aurabot-qq
@@ -22,24 +22,10 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: "{{aurabot_persona}}\n\n{{aurabot_rules_private}}"
-              # 人格独占系统提示词：不带 DSH 那一大段编程助手身份和工具指南（实测私聊从 1~4 分钟一轮降下来）。
-              # 工具照样挂着，模型靠工具定义本身就会用。
+              prefix: "{{aurabot_rules_private}}"
+              # 人格独占系统提示词 + 关掉 DSH 编码运行时声明（sandbox/approval/harness checkout），避免触发 Coding Agent 腔。
               complete: true
-          - id: time-context
-            name: '@deepseek-ai/dsh-time-context'
-          - id: tool-bash
-            name: '@deepseek-ai/dsh-tool-bash'
-            disabled: !!js process.platform === 'win32'
-          - id: tool-pwsh
-            name: '@deepseek-ai/dsh-tool-pwsh'
-            disabled: !!js process.platform !== 'win32'
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-          - id: tool-fs-search
-            name: '@deepseek-ai/dsh-tool-fs-search'
-            config:
-              sampleOverCapGlobResults: false
+              includeRuntimeContext: false
           - id: compaction
             name: cordis:group
             group: true
@@ -66,31 +52,17 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: aurabot-private-long
-        name: Aurabot · 主人私聊（长任务模式）
-        description: 主人私聊 + 后台任务（jobs）和定时任务（schedule）：长任务跑完会自动唤醒她回报
+        name: Aurabot · 主人私聊（伴侣轻量）
+        description: 主人私聊：纯伴侣聊天工具 + 联网搜索，不挂本地 shell/文件/电脑定时任务
         order: 62
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: "{{aurabot_persona}}\n\n{{aurabot_rules_private}}"
-              # 人格独占系统提示词：不带 DSH 那一大段编程助手身份和工具指南（实测私聊从 1~4 分钟一轮降下来）。
-              # 工具照样挂着，模型靠工具定义本身就会用。
+              prefix: "{{aurabot_rules_private}}"
+              # 人格独占系统提示词 + 关掉 DSH 编码运行时声明（sandbox/approval/harness checkout），避免触发 Coding Agent 腔。
               complete: true
-          - id: time-context
-            name: '@deepseek-ai/dsh-time-context'
-          - id: tool-bash
-            name: '@deepseek-ai/dsh-tool-bash'
-            disabled: !!js process.platform === 'win32'
-          - id: tool-pwsh
-            name: '@deepseek-ai/dsh-tool-pwsh'
-            disabled: !!js process.platform !== 'win32'
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-          - id: tool-fs-search
-            name: '@deepseek-ai/dsh-tool-fs-search'
-            config:
-              sampleOverCapGlobResults: false
+              includeRuntimeContext: false
           - id: compaction
             name: cordis:group
             group: true
@@ -113,11 +85,6 @@
             config:
               fetch: true
               searchTimeoutMs: 60000
-          # 长任务模式：后台跑命令、完成后自动唤醒；以及一次性/周期定时任务
-          - id: tool-jobs
-            name: '@deepseek-ai/dsh-tool-jobs'
-          - id: tool-schedule
-            name: '@deepseek-ai/dsh-tool-schedule'
     # 子智能体专用：插件 hub.runSubagentTurn 派活时指定（request.agentPreset）。
     # 不带人格（DSH 默认编程助手身份更适合执行自足任务书），只给本机操作工具；
     # 父级是 aurabot-social（零本地工具），子级不显式指定就会继承它、拿不到 shell——手机任务就废了。
@@ -171,10 +138,9 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: "{{aurabot_persona}}\n\n{{aurabot_rules_social}}"
+              prefix: "{{aurabot_rules_social}}"
               complete: true
-          - id: time-context
-            name: '@deepseek-ai/dsh-time-context'
+              includeRuntimeContext: false
           - id: compaction
             name: cordis:group
             group: true

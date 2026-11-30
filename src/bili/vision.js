@@ -80,7 +80,7 @@ export function grabFrame(ffmpeg, url, at, { width = 512, timeoutMs = 15000, max
         // B 站 CDN 要 Referer，否则 403
         '-headers', `Referer: https://www.bilibili.com/\r\nUser-Agent: ${UA}\r\n`,
         '-rw_timeout', String(timeoutMs * 1000),
-        '-protocol_whitelist', 'http,https,tcp,tls,crypto',
+        '-protocol_whitelist', 'http,https,httpproxy,tcp,tls,crypto',
         '-ss', String(at), '-i', url,
         '-frames:v', '1', '-an', '-vf', `scale=${width}:-2`,
         '-q:v', '3', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1',

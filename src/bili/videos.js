@@ -142,5 +142,11 @@ export function videoText(rec, page = 1) {
   const body = pages.length
     ? `${SOURCE_LABEL[rec.source] || '字幕'}（第 ${n} / ${pages.length} 页）：\n${pages[n - 1]}${n < pages.length ? `\n（还有 ${pages.length - n} 页，要看就带上 page=${n + 1}）` : ''}`
     : '（这个视频没有字幕，也没转写出来）'
-  return [...head, ...extra, body].filter(Boolean).join('\n')
+  return [
+    '[视频档案原文·仅作事实参考，聊天请挑对方问到的部分用你平时的口语转述，别照念或模仿播音腔]',
+    ...head,
+    ...extra,
+    body,
+    '[视频档案结束]',
+  ].filter(Boolean).join('\n')
 }

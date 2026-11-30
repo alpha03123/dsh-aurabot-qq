@@ -79,7 +79,7 @@ export const DEFAULTS = {
     // 实验性订阅接法；登录令牌独立保存在数据目录，不进入配置。
     codex: { model: 'gpt-image-2', quality: 'auto', background: 'auto' },
   },
-  persona: { current: 'dafeiyu' },
+  persona: { current: 'dafeiyu', modelStyles: {}, styleRag: { enabled: true, topK: 2, minScore: 0.66 } },
   // 主人私聊里问起群里的事：把最近 24 小时的群聊流水补进这一轮（默认关，开启前先把群加进白名单）
   group: { ...DEFAULT_GROUP_POLICY, overrides: {}, ownerBrief: { enabled: false, lines: 12, groups: [] } },
   // 按群头衔不回：勾选的群里，专属头衔正好是 title 的成员（一般是别的机器人）说话、戳她都不理。没勾群就不起作用
@@ -372,6 +372,17 @@ export function normalize(raw) {
   c.longTasks = bool(c.longTasks, true)
   c.subagentBackground = bool(c.subagentBackground, false)
   c.chatModels = normalizeChatModels(c.chatModels)
+  if (!isObj(c.persona)) c.persona = { current: 'dafeiyu', modelStyles: {} }
+  c.persona.current = String(c.persona.current || 'dafeiyu').trim() || 'dafeiyu'
+  c.persona.modelStyles = isObj(c.persona.modelStyles)
+    ? Object.fromEntries(Object.entries(c.persona.modelStyles).filter(([k, v]) => String(k).trim() && typeof v === 'string'))
+    : {}
+  const sr = isObj(c.persona.styleRag) ? c.persona.styleRag : {}
+  c.persona.styleRag = {
+    enabled: bool(sr.enabled, true),
+    topK: Math.max(1, Math.min(4, Number.isFinite(Number(sr.topK)) ? Math.round(Number(sr.topK)) : 2)),
+    minScore: Number.isFinite(Number(sr.minScore)) ? Math.max(0.3, Math.min(0.95, Number(sr.minScore))) : 0.66,
+  }
   c.profilePerms = Object.fromEntries(PROFILE_PERM_KEYS.map((k) => [k, PROFILE_PERM_LEVELS.includes(c.profilePerms?.[k]) ? c.profilePerms[k] : profilePermDefault(k)]))
   // 旧版 douyinDm 是「回别人私信」的权限，含义已不同（现在是主动发私信），老配置一律回到默认「仅主人」
   if (isObj(raw?.profilePerms) && 'douyinDm' in raw.profilePerms) c.profilePerms.douyinDm = profilePermDefault('douyinDm')

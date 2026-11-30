@@ -41,7 +41,7 @@ export function extractOpus(ffmpeg, input, out, { maxSec = 0, timeoutMs = 180000
   return new Promise((resolve, reject) => {
     const remote = /^https?:/i.test(input)
     const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
-      ...(remote ? ['-headers', `Referer: https://www.bilibili.com/\r\nUser-Agent: ${UA}\r\n`, '-protocol_whitelist', 'http,https,tcp,tls,crypto', '-rw_timeout', '30000000'] : []),
+      ...(remote ? ['-headers', `Referer: https://www.bilibili.com/\r\nUser-Agent: ${UA}\r\n`, '-protocol_whitelist', 'http,https,httpproxy,tcp,tls,crypto', '-rw_timeout', '30000000'] : []),
       '-i', input, ...(maxSec > 0 ? ['-t', String(maxSec)] : []),
       '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '32k', '-application', 'voip', out]
     let p

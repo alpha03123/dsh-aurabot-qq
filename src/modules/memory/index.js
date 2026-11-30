@@ -14,9 +14,9 @@ export function memoryRuleText(kind, cfg) {
   const activeWiki = cfg.memory.wiki !== false && cfg.memory.wikiMode === 'active'
   if (activeWiki) {
     if (kind === 'private') {
-      return '你的常驻笔记只放核心认知、近期约定和目录概要；聊到常驻页没写的往日具体细节、以前原话，或拿不准有没有约过时，先用 wiki_open 翻回忆页或用 search_chatlog 查原话再答，查不到就直说记不太清或没有这回事，绝不要凭感觉编造，也别顺着不存在的事接茬。'
+      return '聊到常驻笔记没写的往日细节或拿不准时，先用 wiki_open 或 search_chatlog 查，查不到直说记不清，绝不编造。'
     }
-    return '需要确认这个聊天以前说过什么、或拿不准某件事有没有提过时，先用 search_chatlog 查本聊天的原话记录再答，查不到就直说记不太清或没有这回事，绝不要编造。'
+    return '拿不准以前说过什么先用 search_chatlog 查，查不到直说记不清，绝不编造。'
   }
   const base = '系统每轮只自动附带少量相关记忆；对方追问更早聊过的事、以前约过什么、或拿不准记没记过时，先用 recall_memory（或 lookup_person）查，怀疑某条记忆记混了用 read_memory(withContext:true) 展开当时原话，按日期或原话关键词翻往日对话用 search_chatlog。'
   if (kind === 'private' && cfg.memory.wiki !== false) {
