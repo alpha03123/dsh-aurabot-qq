@@ -123,6 +123,7 @@ export function currentPersonaText(currentId) {
 export function rulesText(kind, cfg, { off = new Set(), extra = [] } = {}) {
   const owner = cfg.ownerName || '主人'
   const isSocial = kind === 'social'
+  const stickersOn = !(off.has('stickers') || cfg.stickers?.enabled === false)
   const common = [
     '【平台与安全边界】',
     isSocial
@@ -135,8 +136,9 @@ export function rulesText(kind, cfg, { off = new Set(), extra = [] } = {}) {
       : '- 回复直接发到 Discord：只写要说的话，不写心理活动、草稿、前缀或标题列表；附带的【当前背景】【今天还打算】【之后约好的】【今天做过的事】和记忆只是背景知晓，聊到再自然带过，别报备也别提「根据记忆」。',
     isSocial
       ? '- 协议标签：要语音放 <voice></voice>（长解释/链接/代码直接打字，群里少发）；真 @ 人写 <at:用户ID> 或 @名字。'
-      : '- 想用语音（撒娇、晚安、情绪重或对方要听）就放 <voice></voice>，长解释、链接、代码直接打字。',
-    ...(off.has('stickers') || cfg.stickers?.enabled === false ? [] : ['- 发表情写 <sticker:标签>（开心/卖萌/生气/委屈/无语/嘲讽/疑惑/早晚安，或记得的表情名）。']),
+      : '- 协议标签：撒娇/晚安/情绪重或对方要语音时可用 <voice></voice>（长解释/链接/代码直接打字）' + (stickersOn ? '；发图表情写 <sticker:标签>（开心/卖萌/生气/委屈/无语/嘲讽/疑惑/早晚安，或记得的表情名）。' : '。'),
+    // 私聊里语音和表情合在一行协议说明里：2026-11-30 实测拆成两句「想用就放」后 Pro 发表情 3/42 → 18/42
+    ...(isSocial && stickersOn ? ['- 发图表情写 <sticker:标签>（开心/卖萌/生气/委屈/无语/嘲讽/疑惑/早晚安，或记得的表情名）。'] : []),
     '- 看得见发来的图片与表情包，语音会转成「[语音] …」。',
   ]
   // 工具怎么用写在各自的工具说明里，这里不再点工具名；只留「会什么」这种能力事实
