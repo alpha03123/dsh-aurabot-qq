@@ -14,9 +14,9 @@ export function memoryRuleText(kind, cfg) {
   const activeWiki = cfg.memory.wiki !== false && cfg.memory.wikiMode === 'active'
   if (activeWiki) {
     if (kind === 'private') {
-      return '聊到常驻笔记没写的往日细节或拿不准时，先用 wiki_open 或 search_chatlog 查，查不到直说记不清，绝不编造。'
+      return '聊到笔记里没写的往事或拿不准的细节，先翻笔记或聊天记录，查不到就直说记不清，别编。'
     }
-    return '拿不准以前说过什么先用 search_chatlog 查，查不到直说记不清，绝不编造。'
+    return '拿不准以前说过什么先翻聊天记录，查不到就直说记不清，别编。'
   }
   const base = '系统每轮只自动附带少量相关记忆；对方追问更早聊过的事、以前约过什么、或拿不准记没记过时，先用 recall_memory（或 lookup_person）查，怀疑某条记忆记混了用 read_memory(withContext:true) 展开当时原话，按日期或原话关键词翻往日对话用 search_chatlog。'
   if (kind === 'private' && cfg.memory.wiki !== false) {
@@ -47,9 +47,15 @@ export function buildMemoryTools({ memory, chat, sessionId = '', cfg, hub = null
     execute: async ({ query, day, context, limit }) => memory.searchOriginalLog(chat, { query, day, context: numOpt(context, 3), limit: numOpt(limit, 30) }),
   })
 
+  // 主人私聊：认识/目录不再常驻系统提示词，整段挂在这里（只在主人私聊可见，与 wiki_open 的 ownerOnly 一致）
+  let catalog = ''
+  if (ownerPrivate && globalActiveWiki) {
+    try { catalog = memory.wiki?.catalogBody?.() || '' } catch (error) {}
+  }
   const wikiOpenTool = defineTool({
     name: 'wiki_open',
-    description: '打开你的 LLM Wiki 笔记页（如「回忆/2026-12」「专题/...」「认识/主人」「认识/近期与约定」「我」「认识/目录」），返回全文。不传 title 列出全部页名。常驻目录里提到的往日经历与细节都折在对应页里，聊到时先打开看再答。',
+    description: '打开你的笔记页（如「回忆/2026-11」「专题/...」「认识/主人」「认识/近期与约定」「我」），返回全文。不传 title 列出全部页名。往日经历和细节都折在归档页里，聊到往事、拿不准细节时先打开看再答，查不到就直说记不清。'
+      + (catalog ? `\n\n现有归档与专题页（后面是每页的关键词）：\n${catalog}` : ''),
     properties: {
       title: str('可选：页路径或页名（如「回忆/2026-12」）；留空列出全部页名'),
     },

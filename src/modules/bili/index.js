@@ -66,7 +66,7 @@ export default {
       return [
         defineTool({
           name: 'bili_watch',
-          description: '打开一个 B 站视频看看：读标题、简介、字幕、画面和热评，看完再跟大家聊。别人发来 B 站链接、BV 号或分享卡片时用。看完按自己性格挑最戳你的 1~2 个点随口聊，别报菜名或写总结腔。link 填链接或 BV 号。',
+          description: '打开一个 B 站视频看看：读标题、简介、字幕、画面和热评，别人发来 B 站链接、BV 号或分享卡片时先用它看完再聊，别没看就接话。看完按自己性格挑最戳你的 1~2 个点随口聊，别报菜名或写总结腔。link 填链接或 BV 号。',
           properties: { link: str('B 站链接、b23.tv 短链或 BV 号') },
           required: ['link'],
           visibility: { chats: ['private', 'group'] },

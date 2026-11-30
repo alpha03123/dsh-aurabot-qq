@@ -451,7 +451,8 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl }) {
     // LLM Wiki 正式模式（active）：主人私聊只直注常驻四页，非主人/群聊彻底退出旧 SQLite 碎片注入
     if (cfg.wikiMode === 'active' && cfg.wiki !== false) {
       if (!isOwnerPrivate(chat)) return ''
-      const res = wiki.residentText()
+      // 目录不常驻聊天系统提示词，改挂在 wiki_open 的工具说明里（需要翻旧账时看工具说明就知道有哪些页）
+      const res = wiki.residentText({ includeCatalog: false })
       if (!res.text) return ''
       return res.text.length > MEM_LIMITS.OWNER_RESIDENT ? res.text.slice(0, MEM_LIMITS.OWNER_RESIDENT) + '…' : res.text
     }
@@ -991,7 +992,7 @@ export function createMemoryStore({ dsh, getConfig, hub, log, fetchImpl }) {
     noteVia, contextVia, recallHint, handleCommand, forgetKeyword, vectorHits, shouldAutoRecall,
     add, addEvent, recentEvents, update, remove, restore, recall, promote, keyFactsFor, memoryTree, readMemories, readOriginalContext, readOriginalWindow, searchOriginalLog, matchRecentLine, sessionRollover,
     auditMemories,
-    wiki: { list: wiki.list, open: wiki.open, write: wiki.write, remove: wiki.remove, gaps: wikiGaps, catalogText: wiki.catalogText, residentText: wiki.residentText, refresh: refreshWiki, dir: wiki.dir, nightly: wikiDream.nightly, dreamState: wikiDream.state },
+    wiki: { list: wiki.list, open: wiki.open, write: wiki.write, remove: wiki.remove, gaps: wikiGaps, catalogText: wiki.catalogText, catalogBody: wiki.catalogBody, residentText: wiki.residentText, refresh: refreshWiki, dir: wiki.dir, nightly: wikiDream.nightly, dreamState: wikiDream.state },
     shadowWiki: { list: shadowWiki.list, open: shadowWiki.open, dir: shadowWiki.dir, nightly: shadowWikiDream.nightly, dreamState: shadowWikiDream.state },
     contextFor, consolidate, tick, topicScore, importCandidates, importCommit,
     personaOverview, personaPerson, savePersonaPerson, personTags, dislikes, chats, saveChat, gists, timeline, deleteGist, saveRelation, deleteRelation, lookupPerson, lookupChat,
